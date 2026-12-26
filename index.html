@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Print It</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:0 16px 48px;background:#f2f5f7;color:#12181f;font:16px/1.5 system-ui,sans-serif}
+.wrap{max-width:640px;margin:0 auto}
+header{display:flex;justify-content:space-between;gap:12px;padding:16px 0 12px;border-bottom:2px solid #12181f;margin-bottom:20px;font-weight:800;font-size:22px}
+header span{font-size:15px;color:#55616d;text-align:right;overflow-wrap:anywhere}
+h1{font-size:28px;line-height:1.15;margin:0 0 12px}
+.card{background:#fff;border:1px solid #d6dde3;border-radius:12px;padding:16px;margin-bottom:14px;overflow-wrap:anywhere}
+label{display:block;font-weight:600;font-size:14px;margin:0 0 12px}
+input,select,textarea{display:block;width:100%;font:inherit;padding:11px;margin-top:5px;border:1.5px solid #d6dde3;border-radius:8px;background:#fff;color:inherit}
+button,.btn{font:inherit;font-weight:600;min-height:44px;padding:8px 16px;border-radius:8px;border:1.5px solid #12181f;background:#fff;color:#12181f;cursor:pointer;text-decoration:none;display:inline-block}
+.primary{background:#0b6b78;border-color:#0b6b78;color:#fff}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.err{color:#b3261e;margin:8px 0}.hint{color:#55616d;font-size:14px}
+.big{font:700 52px ui-monospace,monospace;letter-spacing:.1em}
+canvas{display:block;width:100%;max-width:280px;background:#fff;margin:0 auto 10px}
+</style></head><body>
+<div class="wrap"><header>Print It<span id="who"></span></header><main id="app">Loading…</main></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+(function(){
+var SB='https://lzfvrkoujlsrixjxuxhg.supabase.co';
+var KEY='sb_publishable_bJO9jW7gsN3yF3NZOukWGw_qwqoaFG3';   // public key, safe in a web page
+var app=document.getElementById('app'),who=document.getElementById('who'),timer=null,screenNo=0;
+var TYPES={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',pdf:'application/pdf',txt:'text/plain',csv:'text/csv',
+ doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ xls:'application/vnd.ms-excel',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ ppt:'application/vnd.ms-powerpoint',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
+var store={get:function(){try{return JSON.parse(localStorage.getItem('printit'))}catch(e){return null}},
+ set:function(v){try{v?localStorage.setItem('printit',JSON.stringify(v)):localStorage.removeItem('printit')}catch(e){}}};
+var session=store.get();
+
+function h(tag,a){var e=document.createElement(tag);a=a||{};Object.keys(a).forEach(function(k){
+ if(k.slice(0,2)==='on')e[k]=a[k];else if(a[k]!==false&&a[k]!=null)e.setAttribute(k,a[k]===true?'':a[k])});
+ for(var i=2;i<arguments.length;i++)[].concat(arguments[i]).forEach(function(c){if(c!=null&&c!==false)e.append(c)});return e}
+function show(){clearTimeout(timer);screenNo++;app.replaceChildren.apply(app,arguments);window.scrollTo(0,0)}
+function uuid(){var b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;
+ var s=Array.from(b,function(x){return(x+256).toString(16).slice(1)}).join('');
+ return s.slice(0,8)+'-'+s.slice(8,12)+'-'+s.slice(12,16)+'-'+s.slice(16,20)+'-'+s.slice(20)}
+
+/* ---- Supabase ---- */
+function call(path,opt,token){
+ opt=opt||{};var head=Object.assign({apikey:KEY},opt.headers||{});
+ if(token)head.Authorization='Bearer '+token;
+ var body=opt.body;
+ if(body&&!(body instanceof Blob)){head['Content-Type']='application/json';body=JSON.stringify(body)}
+ return fetch(SB+path,{method:opt.method||(body?'POST':'GET'),headers:head,body:body}).then(function(r){
+  return r.text().then(function(t){var d=null;try{d=t?JSON.parse(t):null}catch(e){}
+   if(!r.ok){var err=new Error((d&&(d.msg||d.message||d.error_description||d.error))||('Error '+r.status));err.status=r.status;throw err}
+   return d})})}
+function keep(d){session={access:d.access_token,refresh:d.refresh_token,until:Date.now()+(d.expires_in-60)*1000};store.set(session)}
+function mine(path,opt){   // a call as the logged-in shopkeeper
+ var ready=Promise.resolve();
+ if(Date.now()>session.until)ready=call('/auth/v1/token?grant_type=refresh_token',{body:{refresh_token:session.refresh}}).then(keep);
+ return ready.then(function(){return call(path,opt,session.access)})}
+
+/* ---- Shopkeeper ---- */
+function field(label,attrs){var i=h('input',attrs);return{box:h('label',null,label,i),el:i}}
+function loginScreen(isNew){
+ who.textContent='';
+ var mail=field('Email',{type:'email',autocomplete:'email'}),pass=field('Password (6 characters or more)',{type:'password'});
+ var err=h('p',{class:'err',role:'alert'}),go=h('button',{class:'primary',type:'submit'},isNew?'Create account':'Log in');
+ show(h('h1',null,isNew?'Create your shop':'Open your shop'),
+  h('form',{class:'card',onsubmit:function(ev){ev.preventDefault();go.disabled=true;err.textContent='';
+    call(isNew?'/auth/v1/signup':'/auth/v1/token?grant_type=password',{body:{email:mail.el.value.trim(),password:pass.el.value}}).then(function(d){
+     if(!d.access_token){go.disabled=false;err.textContent='Check your email to confirm, then log in.';return}
+     keep(d);openShop()}).catch(function(e){go.disabled=false;err.textContent=e.message})}},
+   mail.box,pass.box,err,h('div',{class:'row'},go,
+    h('button',{type:'button',onclick:function(){loginScreen(!isNew)}},isNew?'I already have a shop':'New shop'))))}
+function logout(){session=null;store.set(null);loginScreen(false)}
+function openShop(){
+ mine('/rest/v1/shops?select=*').then(function(rows){rows.length?dashboard(rows[0]):setupShop()}).catch(function(e){
+  if(e.status===400||e.status===401){logout();return}
+  show(h('p',{class:'err'},'Could not open the shop: '+e.message),h('button',{onclick:openShop},'Try again'))})}
+function setupShop(){
+ var name=field('Your name',{maxlength:80}),shop=field('Shop name',{maxlength:100}),err=h('p',{class:'err'});
+ show(h('h1',null,'About your shop'),h('form',{class:'card',onsubmit:function(ev){ev.preventDefault();
+   mine('/rest/v1/shops',{body:{owner_name:name.el.value.trim(),shop_name:shop.el.value.trim()},headers:{Prefer:'return=representation'}})
+    .then(function(r){dashboard(r[0],true)}).catch(function(e){err.textContent=e.message})}},
+  name.box,shop.box,err,h('button',{class:'primary',type:'submit'},'Generate QR')))}
+function qrCard(shop){
+ var link=location.href.split(/[?#]/)[0]+'?shop='+shop.id,c=h('canvas');
+ if(window.qrcode){var q=qrcode(0,'M');q.addData(link);q.make();var n=q.getModuleCount(),s=8;c.width=c.height=(n+8)*s;
+  var x=c.getContext('2d');if(x){x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';
+  for(var r=0;r<n;r++)for(var k=0;k<n;k++)if(q.isDark(r,k))x.fillRect((k+4)*s,(r+4)*s,s,s)}}
+ return h('div',{class:'card'},c,h('p',{class:'hint'},link),h('div',{class:'row'},
+  h('button',{class:'primary',onclick:function(){c.toBlob(function(b){saveBlob(b,'print-it-qr.png')})}},'Save QR image'),
+  h('a',{class:'btn',target:'_blank',rel:'noopener',href:'https://wa.me/?text='+encodeURIComponent('Send your files to '+shop.shop_name+': '+link)},'Share on WhatsApp')))}
+function saveBlob(blob,name){var u=URL.createObjectURL(blob),a=h('a',{href:u,download:name});document.body.append(a);a.click();a.remove();
+ setTimeout(function(){URL.revokeObjectURL(u)},60000)}
+function dashboard(shop,showQr){
+ who.textContent=shop.shop_name;
+ var qr=h('div'),list=h('div'),msg=h('p',{class:'err'}),last='',busy=false,signedAt=0;
+ if(showQr)qr.append(qrCard(shop));
+ show(h('h1',null,'Print queue'),h('div',{class:'row'},
+  h('button',{onclick:function(){qr.firstChild?qr.replaceChildren():qr.append(qrCard(shop))}},'Shop QR'),
+  h('button',{onclick:logout},'Log out')),msg,qr,list);
+ var me=screenNo;
+ function load(){
+  clearTimeout(timer);if(me!==screenNo||busy)return;busy=true;
+  mine('/rest/v1/jobs?shop_id=eq.'+shop.id+'&order=created_at.desc&limit=100').then(function(jobs){
+   var now=JSON.stringify(jobs);
+   if(now===last&&Date.now()-signedAt<1800000)return;   // redraw on change, or to renew file links
+   var paths=[];jobs.forEach(function(j){j.files.forEach(function(f){paths.push(f.path)})});
+   var signed=paths.length?mine('/storage/v1/object/sign/prints',{body:{expiresIn:3600,paths:paths}}):Promise.resolve([]);
+   return signed.then(function(s){var urls={};s.forEach(function(x){if(x.signedURL)urls[x.path]=SB+'/storage/v1'+x.signedURL});
+    if(me!==screenNo)return;last=now;signedAt=Date.now();
+    list.replaceChildren.apply(list,jobs.length?jobs.map(function(j){return jobCard(j,urls)}):[h('p',{class:'hint'},'Nothing waiting. New uploads appear here by themselves.')])})
+  }).then(function(){msg.textContent=''},function(e){msg.textContent='Could not refresh: '+e.message})
+  .then(function(){busy=false;if(me===screenNo)timer=setTimeout(load,6000)})}
+ function act(p){p.then(function(){last='';load()},function(e){msg.textContent=e.message})}
+ function setStatus(j,s){act(mine('/rest/v1/jobs?id=eq.'+j.id,{method:'PATCH',body:{status:s}}))}
+ function remove(j){if(!confirm('Delete this job and its files?'))return;
+  act(mine('/storage/v1/object/prints',{method:'DELETE',body:{prefixes:j.files.map(function(f){return f.path})}})
+   .then(function(){return mine('/rest/v1/jobs?id=eq.'+j.id,{method:'DELETE'})}))}
+ function jobCard(j,urls){
+  var names={new:'Waiting',approved:'Approved',printed:'Printed',rejected:'Rejected'};
+  return h('div',{class:'card'},
+   h('b',null,j.id.slice(-4).toUpperCase()+' · '+names[j.status]),
+   h('div',{class:'hint'},new Date(j.created_at).toLocaleString()+(j.phone?' · '+j.phone:'')),
+   h('div',null,j.copies+' copies · '+(j.color==='color'?'Colour':'Black and white')+' · '+(j.sides==='double'?'Both sides':'One side')+' · '+j.paper),
+   j.note?h('div',null,'Note: '+j.note):null,
+   j.files.map(function(f){var u=urls[f.path];return h('div',{class:'row'},
+    u?h('a',{class:'btn',href:u,target:'_blank',rel:'noopener'},'Open '+f.name):h('span',null,f.name+' (not found)'),
+    u?h('button',{onclick:function(){fetch(u).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(b){saveBlob(b,f.name)})
+      .catch(function(){msg.textContent='Could not download '+f.name})}},'Save / print'):null)}),
+   h('div',{class:'row'},
+    j.status==='new'?[h('button',{class:'primary',onclick:function(){setStatus(j,'approved')}},'Approve'),h('button',{onclick:function(){setStatus(j,'rejected')}},'Reject')]:null,
+    j.status==='approved'?h('button',{class:'primary',onclick:function(){setStatus(j,'printed')}},'Mark printed'):null,
+    h('button',{onclick:function(){remove(j)}},'Delete')))}
+ load()}
+
+/* ---- Customer (no login) ---- */
+function customer(id){
+ call('/rest/v1/rpc/shop_name',{body:{p_shop:id}}).then(function(name){
+  if(!name){show(h('p',null,'This QR code is not active. Ask the shopkeeper.'));return}
+  who.textContent=name;form(id)}).catch(function(e){show(h('p',{class:'err'},'Could not open the shop: '+e.message),h('button',{onclick:function(){customer(id)}},'Try again'))})}
+function form(shop){
+ var files=field('Photos or documents (up to 10, 25 MB each)',{type:'file',multiple:true,accept:Object.keys(TYPES).map(function(x){return'.'+x}).join(',')+',image/*'});
+ var phone=field('Phone (optional)',{type:'tel',maxlength:30}),copies=field('Copies',{type:'number',min:1,max:500,value:1});
+ function pick(label,opts){var s=h('select',null,opts.map(function(o){return h('option',{value:o[0]},o[1])}));return{box:h('label',null,label,s),el:s}}
+ var color=pick('Colour',[['bw','Black and white'],['color','Colour']]),sides=pick('Sides',[['single','One side'],['double','Both sides']]);
+ var paper=pick('Paper',['A4','A3','Legal','Photo 4x6'].map(function(p){return[p,p]}));
+ var note=h('textarea',{maxlength:500}),err=h('p',{class:'err',role:'alert'}),send=h('button',{class:'primary',type:'submit'},'Send to shop');
+ show(h('h1',null,'Send files to print'),h('form',{class:'card',onsubmit:function(ev){
+  ev.preventDefault();err.textContent='';
+  var list=Array.from(files.el.files);
+  function type(f){return TYPES[f.name.split('.').pop().toLowerCase()]||f.type}
+  if(!list.length||list.length>10){err.textContent='Choose 1 to 10 files.';return}
+  var bad=list.filter(function(f){return f.size>26214400||Object.values(TYPES).indexOf(type(f))<0});
+  if(bad.length){err.textContent='Too large or not supported: '+bad.map(function(f){return f.name}).join(', ');return}
+  send.disabled=true;var job=uuid(),done=[];
+  list.reduce(function(chain,f,i){return chain.then(function(){
+    send.textContent='Uploading '+(i+1)+' of '+list.length+'…';
+    var ext=(/\.[a-z0-9]{1,5}$/i.exec(f.name)||[''])[0].toLowerCase(),path=shop+'/'+job+'/'+(i+1)+ext;
+    return call('/storage/v1/object/prints/'+path,{body:new Blob([f],{type:type(f)}),headers:{'Content-Type':type(f)}})
+     .then(function(){done.push({path:path,name:f.name.slice(0,120)})})})},Promise.resolve())
+  .then(function(){return call('/rest/v1/rpc/submit_job',{body:{p_job:job,p_shop:shop,p_phone:phone.el.value.trim(),
+    p_copies:Math.max(1,Math.min(500,parseInt(copies.el.value,10)||1)),p_color:color.el.value,p_sides:sides.el.value,p_paper:paper.el.value,p_note:note.value.trim(),p_files:done}})})
+  .then(function(){sent(shop,job)}).catch(function(e){send.disabled=false;send.textContent='Send to shop';err.textContent='Not sent: '+e.message})}},
+  files.box,phone.box,color.box,sides.box,copies.box,paper.box,h('label',null,'Note for the shop',note),err,send))}
+function sent(shop,job){
+ var state=h('p',null,'Waiting for the shop');
+ show(h('h1',null,'Sent'),h('div',{class:'card'},h('p',{class:'hint'},'Your token'),h('div',{class:'big'},job.slice(-4).toUpperCase()),state,
+  h('button',{onclick:function(){form(shop)}},'Send more files')));
+ var me=screenNo,text={new:'Waiting for the shop',approved:'Approved. Printing soon',printed:'Printed. Collect at the counter',rejected:'The shop could not print this. Ask at the counter'};
+ (function poll(){call('/rest/v1/rpc/job_status',{body:{p_job:job}}).then(function(s){if(me===screenNo&&s)state.textContent=text[s]},function(){})
+  .then(function(){if(me===screenNo)timer=setTimeout(poll,7000)})})()}
+
+var shopId=new URLSearchParams(location.search).get('shop');
+if(shopId)customer(shopId);else if(session)openShop();else loginScreen(false);
+})();
+</script></body></html>
